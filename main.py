@@ -1,31 +1,17 @@
-"""64-Maze Blitz: fastest exact shortest-path solver.
-
-Reads a batch of grid mazes from /input/<id>.in and writes one answer
-line per maze to /output/<id>.out: the minimum 4-directional step count
-from 'S' to 'E', or -1 if unreachable. Standard input/output are not used.
-
-Speed design (Python 3.13, standard library only):
-- The whole input file is read once as bytes and split in C.
-- Each maze is laid out once in a flat bytearray padded with '#' walls,
-  so neighbour checks are plain index arithmetic with no bounds tests
-  and no row/column pairs, dicts or sets anywhere.
-- Breadth-first search runs layer by layer over integer cell indexes
-  with a plain visited bytearray; the search stops the moment 'E' is
-  reached, and for an unreachable 'E' it only ever visits 'S''s own
-  connected component. No distance array is kept: the layer number is
-  the distance.
+"""Variant V5: bidirectional BFS, single signed distance list.
+dist[v] = 0 unvisited (wall or open), +(d+1) visited from S at distance d,
+-(d+1) visited from E at distance d. One list allocation, one list lookup
+per neighbour (grid consulted only for unvisited cells). Same best-tracking
++ stopping rule as V4 (fs + fe >= best => return best), which is exact.
 """
 
 import os
 import sys
 
 WALL = 35  # ord('#')
-START = 83  # ord('S')
-END = 69  # ord('E')
 
 
 def solve_one(lines, pos, out):
-    """Solve one maze; lines[pos] is b'R C'. Returns the next position."""
     sp = lines[pos].split()
     rows = int(sp[0])
     cols = int(sp[1])
@@ -34,55 +20,126 @@ def solve_one(lines, pos, out):
     grid = bytearray(b'#' * (width * (rows + 2)))
     start = -1
     end = -1
+    base = width + 1
     for r in range(rows):
         row = lines[pos]
         pos += 1
-        grid[(r + 1) * width + 1:(r + 1) * width + 1 + cols] = row
+        o = base + r * width
+        grid[o:o + cols] = row
         s = row.find(b'S')
         if s >= 0:
-            start = (r + 1) * width + 1 + s
+            start = o + s
         e = row.find(b'E')
         if e >= 0:
-            end = (r + 1) * width + 1 + e
-    # Layer-by-layer BFS over integer indexes.
-    seen = bytearray(len(grid))
-    seen[start] = 1
-    frontier = [start]
-    dist = 0
-    while frontier:
-        dist += 1
-        nxt = []
-        append = nxt.append
-        for u in frontier:
-            v = u - 1
-            if not seen[v] and grid[v] != WALL:
-                if v == end:
-                    out.append(dist)
-                    return pos
-                seen[v] = 1
-                append(v)
-            v = u + 1
-            if not seen[v] and grid[v] != WALL:
-                if v == end:
-                    out.append(dist)
-                    return pos
-                seen[v] = 1
-                append(v)
-            v = u - width
-            if not seen[v] and grid[v] != WALL:
-                if v == end:
-                    out.append(dist)
-                    return pos
-                seen[v] = 1
-                append(v)
-            v = u + width
-            if not seen[v] and grid[v] != WALL:
-                if v == end:
-                    out.append(dist)
-                    return pos
-                seen[v] = 1
-                append(v)
-        frontier = nxt
+            end = o + e
+    dist = [0] * len(grid)
+    dist[start] = 1
+    dist[end] = -1
+    qs = [start]
+    qe = [end]
+    hs = he = 0
+    d_s = 0
+    d_e = 0
+    best = None
+    while hs < len(qs) and he < len(qe):
+        if (len(qs) - hs) <= (len(qe) - he):
+            d_s += 1
+            end_level = len(qs)
+            while hs < end_level:
+                u = qs[hs]
+                hs += 1
+                v = u - 1
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = d_s + 1
+                        qs.append(v)
+                elif dv < 0:
+                    t = d_s - dv - 1
+                    if best is None or t < best:
+                        best = t
+                v = u + 1
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = d_s + 1
+                        qs.append(v)
+                elif dv < 0:
+                    t = d_s - dv - 1
+                    if best is None or t < best:
+                        best = t
+                v = u - width
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = d_s + 1
+                        qs.append(v)
+                elif dv < 0:
+                    t = d_s - dv - 1
+                    if best is None or t < best:
+                        best = t
+                v = u + width
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = d_s + 1
+                        qs.append(v)
+                elif dv < 0:
+                    t = d_s - dv - 1
+                    if best is None or t < best:
+                        best = t
+            if best is not None and d_s + d_e >= best:
+                out.append(best)
+                return pos
+        else:
+            d_e += 1
+            end_level = len(qe)
+            while he < end_level:
+                u = qe[he]
+                he += 1
+                v = u - 1
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = -(d_e + 1)
+                        qe.append(v)
+                elif dv > 0:
+                    t = dv - 1 + d_e
+                    if best is None or t < best:
+                        best = t
+                v = u + 1
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = -(d_e + 1)
+                        qe.append(v)
+                elif dv > 0:
+                    t = dv - 1 + d_e
+                    if best is None or t < best:
+                        best = t
+                v = u - width
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = -(d_e + 1)
+                        qe.append(v)
+                elif dv > 0:
+                    t = dv - 1 + d_e
+                    if best is None or t < best:
+                        best = t
+                v = u + width
+                dv = dist[v]
+                if dv == 0:
+                    if grid[v] != WALL:
+                        dist[v] = -(d_e + 1)
+                        qe.append(v)
+                elif dv > 0:
+                    t = dv - 1 + d_e
+                    if best is None or t < best:
+                        best = t
+            if best is not None and d_s + d_e >= best:
+                out.append(best)
+                return pos
     out.append(-1)
     return pos
 
@@ -91,10 +148,6 @@ def main():
     if len(sys.argv) > 2:
         in_path, out_path = sys.argv[1], sys.argv[2]
     else:
-        # The sandbox mounts the case at /input and /output; its process
-        # driver instead hands the same directories over as environment
-        # variables (MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR), so read
-        # whichever is present.
         in_dir = os.environ.get('MAKEFUN_INPUT_DIR') or '/input'
         out_dir = os.environ.get('MAKEFUN_OUTPUT_DIR') or '/output'
         names = sorted(os.listdir(in_dir))
